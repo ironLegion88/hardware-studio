@@ -140,6 +140,9 @@ def test_kicad_board(example, board):
     for record in items:
         path = example.root / record["path"]
         if path.suffix == ".png":
-            assert Image.open(path).size == (900, 680)
+            with Image.open(path) as render:
+                # KiCad crops transparent render margins to the content bounds.
+                assert 1 < render.width <= 900 and 1 < render.height <= 680
+                assert render.convert("RGBA").getchannel("A").getbbox() is not None
         else:
             assert path.read_bytes()[:4] == b"glTF"
