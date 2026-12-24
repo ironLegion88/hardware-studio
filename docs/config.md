@@ -51,6 +51,7 @@ Add one `[cameras.NAME]` table per view. A still is generated for each camera an
 | `loop_width` | Target loop width in pixels, defaults to 800. For tall images the encoder caps the height at 1080 px. |
 | `hide` | Array of part IDs to omit from stills, animations, and sketches |
 | `hide_placeholders` | Also omit placeholder-origin parts, defaults to false |
+| `sketch_labels` | Optional list of visible part IDs for the README drawing. With this set, the studio also writes the full drawing as `sketch-detail.png` and `sketch-detail.svg`. |
 | `fit_ignore` | Part IDs omitted from camera fitting but still rendered |
 | `render_nodes` | When using `sources.render_glb`, give every mesh name as imported into Blender |
 | `step_delays` | Map explode labels to spring delays within 0–1 |

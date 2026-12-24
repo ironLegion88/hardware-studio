@@ -117,12 +117,15 @@ def test_blender_build(example):
     tools = Tools()
     if not tools.find("blender", required=False):
         pytest.skip("Blender unavailable")
+    example.settings["render"]["sketch_labels"] = ["Block"]
     build(example, tools)
     renders = example.output / "renders"
     records = read_json(renders / "explode-anchors.json")["frames"]
     points = [r["anchors"]["Block"]["point"] for r in records]
     pencil = Image.open(renders / "sketch.png")
     assert pencil.width > 180
+    assert "ISO 4762 M3x8" not in (renders / "sketch.svg").read_text(encoding="utf-8")
+    assert "ISO 4762 M3x8" in (renders / "sketch-detail.svg").read_text(encoding="utf-8")
     assert points[0][1] > points[-1][1]
     assert (renders / "explode-rest.png").read_bytes() == (renders / "explode-frames/001.png").read_bytes()
     loop = Image.open(renders / "explode.gif")

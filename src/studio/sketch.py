@@ -32,7 +32,7 @@ def sketch_plate(path, model, anchors, parts):
         if part.get("origin_guess"):
             text += " *"
         if not pin["exposed"]:
-            text += " †"
+            text += " [occluded]"
         columns[int(x > source.width / 2)].append((x, y, text, kind, pin["exposed"]))
     gutter = [max(180, round(max((font.getlength(e[2]) for e in col), default=0)) + 66) for col in columns]
     pad, title_y, pitch = gutter[0], 48, 21
@@ -82,6 +82,6 @@ def sketch_plate(path, model, anchors, parts):
     for kind, message in LEGEND.items():
         label(message, legend_x, height - 37, INK[kind])
         legend_x += font.getlength(message) + 26
-    label("CAD illustration   ·   * Provisional origin   ·   † Occluded part", 20, height - 13, "#525965")
+    label("CAD illustration   ·   * Provisional origin", 20, height - 13, "#525965")
     image.save(path)
     write_text(path.with_suffix(".svg"), "\n".join([*svg, "</svg>", ""]))

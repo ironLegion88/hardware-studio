@@ -298,9 +298,24 @@ def sketch(config, tools, job=None):
                           steps=job.steps() if time else (), geometry=True, outlines=True)
     target = config.output / "renders" / "sketch.png"
     target.parent.mkdir(parents=True, exist_ok=True)
-    sketch_plate(target, model, geometry[0]["anchors"], {p["id"]: p for p in job.parts.values()})
-    return [item(config, path, "render", "Labelled assembly drawing", DRAWING)
-            for path in (target, target.with_suffix(".svg"))]
+    anchors = geometry[0]["anchors"]
+    parts = {p["id"]: p for p in job.parts.values()}
+    selected = job.settings.get("sketch_labels")
+    drawings = [(target, "Labelled assembly drawing", anchors)]
+    if selected is not None:
+        unknown = set(selected) - set(anchors)
+        if unknown:
+            raise ValueError(f"sketch_labels include hidden or unknown parts: {sorted(unknown)}")
+        drawings = [
+            (target, "Assembly drawing with selected callouts", {name: anchors[name] for name in selected}),
+            (target.with_name("sketch-detail.png"), "Assembly drawing with all visible part callouts", anchors),
+        ]
+    items = []
+    for path, caption, callouts in drawings:
+        sketch_plate(path, model, callouts, parts)
+        items.extend(item(config, entry, "render", caption, DRAWING)
+                     for entry in (path, path.with_suffix(".svg")))
+    return items
 
 
 def build(config, tools):
