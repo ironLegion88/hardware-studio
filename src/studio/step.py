@@ -89,9 +89,7 @@ def triangulate(shape, deflection):
     return np.array(vertices, np.float32), np.array(normals, np.float32), np.array(triangles, np.uint32)
 
 
-def read_step(path, deflection=0.12):
-    if deflection <= 0:
-        raise ValueError("meshing deflection must be positive")
+def read_shapes(path):
     doc = TDocStd_Document(TCollection_ExtendedString("studio"))
     reader = STEPCAFControl_Reader()
     if reader.ReadFile(str(path)) != IFSelect_RetDone or not reader.Transfer(doc):
@@ -104,10 +102,18 @@ def read_step(path, deflection=0.12):
         part for i in range(1, roots.Length() + 1)
         for part in parts_in(shapes, colors, roots.Value(i), TopLoc_Location())
     ]
-    names = [name for name, _, _ in parts]
+    return [(id_, name, shape, color) for id_, (name, shape, color) in
+            zip(unique_names([part[0] for part in parts]), parts, strict=True)]
+
+
+def read_step(path, deflection=0.12, *, products=None):
+    if deflection <= 0:
+        raise ValueError("meshing deflection must be positive")
+    parts = read_shapes(path) if products is None else products
+    names = [name for _, name, _, _ in parts]
     skipped = []
     meshes = []
-    for id_, (name, shape, color) in zip(unique_names(names), parts, strict=True):
+    for id_, name, shape, color in parts:
         vertices, normals, triangles = triangulate(shape, deflection)
         if not triangles.size:
             skipped.append(id_)
