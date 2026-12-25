@@ -12,6 +12,7 @@ from OCP.TopoDS import TopoDS
 from OCP.TopTools import TopTools_IndexedMapOfShape
 
 IDENTITY = np.eye(4)
+FIT_TIE_MM = 1e-5
 
 
 def mapped(shape, kind):
@@ -68,21 +69,35 @@ def residual(matrix, source, target):
     return float(np.sqrt(max(forward.mean(), reverse.mean())))
 
 
-def fit(source, target, tolerance, preferred=()):
+def attachment_error(matrix, attachments):
+    if attachments is None:
+        return 0.0
+    source, target = attachments
+    return float(np.linalg.norm(apply(matrix, source) - target, axis=1).max())
+
+
+def fit(source, target, tolerance, preferred=(), attachments=None):
+    source = source[np.lexsort(source.T[::-1])]
+    target = target[np.lexsort(target.T[::-1])]
     a, b = source.mean(axis=0), target.mean(axis=0)
     translation = rigid(np.eye(3), b - a)
+
+    def score(matrix):
+        return max(residual(matrix, source, target), attachment_error(matrix, attachments))
+
     for candidate in (*preferred, IDENTITY, translation):
-        error = residual(candidate, source, target)
+        error = score(candidate)
         if error <= tolerance:
             return candidate, error
-    _, _, pa = np.linalg.svd(source - a, full_matrices=True if len(source) < 3 else False)
-    _, _, pb = np.linalg.svd(target - b, full_matrices=True if len(target) < 3 else False)
+    _, _, pa = np.linalg.svd(source - a, full_matrices=len(source) < 3)
+    _, _, pb = np.linalg.svd(target - b, full_matrices=len(target) < 3)
     seeds = [translation]
     for signs in product((-1, 1), repeat=3):
         rotation = pb.T @ np.diag(signs) @ pa
         if np.linalg.det(rotation) > 0:
             seeds.append(rigid(rotation, b - rotation @ a))
-    best, error = min(((seed, residual(seed, source, target)) for seed in seeds), key=lambda pair: pair[1])
+    candidates = [(seed, score(seed)) for seed in seeds]
+    error = min(value for _, value in candidates)
     if error > tolerance:
         for seed in seeds:
             for _ in range(12):
@@ -91,15 +106,19 @@ def fit(source, target, tolerance, preferred=()):
                 if np.allclose(refined, seed, atol=1e-8, rtol=0):
                     break
                 seed = refined
-            score = residual(seed, source, target)
-            if score < error:
-                best, error = seed, score
-    return best, error
+            candidates.append((seed, score(seed)))
+        error = min(value for _, value in candidates)
+    # Numerically equivalent fits should not be decided by round-off in the residuals.
+    # Prefer the least rotation, then order remaining symmetries in STEP coordinates.
+    equivalent = max(error, min(FIT_TIE_MM, tolerance))
+    return min((pair for pair in candidates if pair[1] <= equivalent),
+               key=lambda pair: (-round(np.trace(pair[0][:3, :3]), 8), *pair[0].round(6).ravel()))
 
 
-def register(source, target, tolerance=0.05, preferred=None):
+def register(source, target, tolerance=0.05, preferred=None, *, attachments=None):
     """Return each accepted transform and an audit of every named product."""
     preferred = preferred or {}
+    attachments = attachments or {}
     points = {}
     matrices, records = {}, {}
     for name in sorted(source.keys() | target.keys()):
@@ -113,11 +132,15 @@ def register(source, target, tolerance=0.05, preferred=None):
             records[name] = {"status": "no-landmarks"}
             continue
         points[name] = a, b
-        matrix, rms = fit(a, b, tolerance * .1, (preferred[name],) if name in preferred else ())
+        matrix, error = fit(a, b, tolerance * .1, (preferred[name],) if name in preferred else (),
+                            attachments.get(name))
+        rms = residual(matrix, a, b)
         delta = abs(volume_a - volume_b)
         same_volume = delta <= max(0.001, max(abs(volume_a), abs(volume_b)) * 1e-5)
-        records[name] = {"status": "rigid" if rms <= tolerance and same_volume else "shape-mismatch",
+        records[name] = {"status": "rigid" if error <= tolerance and same_volume else "shape-mismatch",
                          "rms_mm": rms, "volume_delta_mm3": delta}
+        if name in attachments:
+            records[name]["attachment_error_mm"] = attachment_error(matrix, attachments[name])
         if records[name]["status"] == "rigid":
             matrices[name] = matrix
     # Symmetric parts can have several exact fits. Prefer a transform supported by
@@ -135,8 +158,11 @@ def register(source, target, tolerance=0.05, preferred=None):
             if np.linalg.norm(apply(candidate, a.mean(axis=0)) - b.mean(axis=0)) > tolerance:
                 continue
             rms = residual(candidate, a, b)
-            if rms <= min(tolerance, records[name]["rms_mm"] + .005):
+            pin_error = attachment_error(candidate, attachments.get(name))
+            if pin_error <= tolerance and rms <= min(tolerance, records[name]["rms_mm"] + .005):
                 matrices[name] = candidate
                 records[name]["rms_mm"] = rms
+                if name in attachments:
+                    records[name]["attachment_error_mm"] = pin_error
                 break
     return matrices, dict(sorted(records.items()))

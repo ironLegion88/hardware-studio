@@ -16,6 +16,7 @@ from OCP.TDataStd import TDataStd_Name
 from OCP.TDocStd import TDocStd_Document
 from OCP.XCAFDoc import XCAFDoc_DocumentTool
 
+from studio import poses, registration
 from studio.config import load_config
 from studio.interference import check, moved
 from studio.pipeline import Tools, pose
@@ -29,6 +30,7 @@ from studio.poses import (
 from studio.records import read_json
 from studio.registration import IDENTITY, apply, register, rigid
 from studio.sequence import driver_value, interference_values
+from studio.step import read_shapes
 
 
 def box(x, y, z, width, length, height):
@@ -140,6 +142,55 @@ def test_fit_step_and_solve_linkage(linkage):
     rocker.pop("pivot_mm")
     with pytest.raises(ValidationError):
         validator.validate(model.catalogue)
+
+
+def test_fit_step_is_stable_under_landmark_perturbations(linkage, monkeypatch):
+    products = {label: read_shapes(linkage.path(path)) for label, path in linkage.settings["poses"].items()}
+    clouds = {shape: registration.landmarks(shape) for parts in products.values() for _, _, shape, _ in parts}
+    sign_patterns = tuple(registration.product((-1, 1), repeat=3))
+    path = linkage.path("poses.json")
+    a, b = np.array([[58, 0, 3], [22, 0, 3]])
+
+    # Exercise the known closure failure first, then a wider sweep.
+    for seed in (11, *range(11), *range(12, 200)):
+        rng = np.random.default_rng(seed)
+        scale = 10.0 ** (-9 + seed % 4)
+        perturbed = {shape: cloud[rng.permutation(len(cloud))] + rng.uniform(-scale, scale, cloud.shape)
+                     for shape, cloud in clouds.items()}
+        shuffled = {label: [parts[i] for i in rng.permutation(len(parts))] for label, parts in products.items()}
+        patterns = [sign_patterns[i] for i in rng.permutation(len(sign_patterns))]
+        monkeypatch.setattr(registration, "product", lambda *args, **kwargs: iter(patterns))
+        monkeypatch.setattr(registration, "landmarks", perturbed.__getitem__)
+        monkeypatch.setattr(poses, "landmarks", perturbed.__getitem__)
+        monkeypatch.setattr(poses, "read_shapes", lambda path: shuffled[path.stem])
+        path.unlink(missing_ok=True)
+        try:
+            model = fit_model(linkage)
+        except ValueError as error:
+            pytest.fail(f"seed={seed}, landmark perturbation up to {scale:g} mm: {error}", pytrace=False)
+
+        joints = {joint["id"]: joint for joint in model.catalogue["joints"]}
+        assert {name: (joint["type"], sorted(joint["parts"])) for name, joint in joints.items()} == {
+            "Arm": ("revolute", ["Arm", "Pivot pin"]),
+            "Slider": ("prismatic", ["Slider", "Slider pin"]),
+            "coupler": ("link", ["Link"]),
+        }, f"seed={seed}"
+        link = joints["coupler"]
+        assert (link["slider"], link["rocker"], link["branch"]) == ("Slider", "Arm", 0), f"seed={seed}"
+        np.testing.assert_allclose(joints["Arm"]["axis"], [0, 0, 1], atol=1e-5, rtol=0)
+        np.testing.assert_allclose(joints["Arm"]["range_deg"], [0, 47], atol=1e-5, rtol=0)
+        np.testing.assert_allclose(joints["Slider"]["axis"], [-1, 0, 0], atol=1e-5, rtol=0)
+        np.testing.assert_allclose(link["axis"], joints["Arm"]["axis"], atol=1e-5, rtol=0)
+        assert max(row["endpoint_rms_mm"] for row in model.report.values()) < 1e-5, f"seed={seed}"
+        np.testing.assert_allclose(link["points_mm"], [a, b], atol=1e-5, rtol=0)
+        for value in (0, 23.5, 47):
+            transforms, travel = model.solve(value)
+            arm = rotate_about([0, 0, 1], [0, 0, 0], value)
+            end = apply(arm, b)
+            start = np.array([end[0] + math.sqrt(36**2 - end[1]**2), 0, 3])
+            np.testing.assert_allclose(transforms["Arm"], arm, atol=1e-5, rtol=0, err_msg=f"seed={seed}")
+            np.testing.assert_allclose(travel["Slider"], a[0] - start[0], atol=1e-5, rtol=0)
+            np.testing.assert_allclose(apply(transforms["Link"], [a, b]), [start, end], atol=1e-5, rtol=0)
 
 
 def test_changed_missing_and_added_parts():

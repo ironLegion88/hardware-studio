@@ -101,10 +101,13 @@ rocker_parts = ["Pivot pin"]
 ```
 
 Each link takes representative slider and rocker product IDs. Its two pin product
-centres give the reference attachment points in slider-to-rocker order. Use
-`slider_parts` or `rocker_parts` to assign symmetric hardware whose geometry alone
-does not determine its spin. The solver selects the closure branch that reaches the
-target STEP. Motion timing uses normalized time with either `smootherstep` or `linear`;
+centres give the reference attachment points in slider-to-rocker order. When those
+product IDs are also present in the target STEP, their centres constrain the body
+fits and distinguish rotations that would fit the same symmetric surface.
+Equivalent fits prefer the smallest rotation in STEP coordinates. Use
+`slider_parts` or `rocker_parts` to assign symmetric hardware to a body. The solver
+selects the closure branch that reaches the target STEP. Motion timing uses
+normalized time with either `smootherstep` or `linear`;
 `settle` is the fraction held at the target. Timing describes the rendered sequence.
 
 Set `tolerance_mm` to override the default 0.05 mm endpoint tolerance. The build stops

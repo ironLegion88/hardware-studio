@@ -45,19 +45,25 @@ def rotate_about(axis, pivot, degrees):
     return rigid(rotation, pivot - rotation @ pivot)
 
 
-def joint_from_transform(matrix, *, tolerance=.05):
+def joint_from_transform(matrix, *, tolerance=.05, body=None):
     rotation, delta = matrix[:3, :3], matrix[:3, 3]
     if np.allclose(rotation, np.eye(3), atol=1e-6):
         return {"type": "prismatic", "axis": unit(delta).tolist(), "range_mm": [0, float(np.linalg.norm(delta))]}
     _, _, vh = np.linalg.svd(rotation - np.eye(3))
     axis = vh[-1]
+    # The null-space vector has arbitrary sign. Use the first dominant coordinate.
+    dominant = np.flatnonzero(abs(axis) >= abs(axis).max() - 1e-8)[0]
+    axis = axis if axis[dominant] > 0 else -axis
     skew = np.array([rotation[2, 1] - rotation[1, 2], rotation[0, 2] - rotation[2, 0],
                      rotation[1, 0] - rotation[0, 1]]) / 2
     angle = math.degrees(math.atan2(skew @ axis, (np.trace(rotation) - 1) / 2))
     drift = axis @ delta
     if abs(drift) > tolerance:
-        raise ValueError("rotation includes axial translation; configure a two-point link or review the CAD")
-    pivot = np.linalg.lstsq(np.eye(3) - rotation, delta, rcond=None)[0]
+        raise ValueError(f"rotation of {body!r} includes axial translation: drift_mm={drift:.9g}, "
+                         f"tolerance_mm={tolerance:g}, matrix={matrix.round(9).tolist()}; "
+                         "configure a two-point link or review the CAD")
+    # Constrain the pivot to the plane perpendicular to the axis through the origin.
+    pivot = np.linalg.solve(np.eye(3) - rotation + np.outer(axis, axis), delta - drift * axis)
     return {"type": "revolute", "axis": axis.tolist(), "pivot_mm": pivot.tolist(), "range_deg": [0, angle]}
 
 
@@ -76,7 +82,8 @@ def slider_roots(point, direction, target, length):
     separation = relative - along * direction
     radicand = length**2 - separation @ separation
     if radicand < -1e-8:
-        raise ValueError("linkage cannot close at this driver value")
+        raise ValueError(f"linkage cannot close: length_mm={length:.9g}, "
+                         f"offset_mm={np.linalg.norm(separation):.9g}, radicand_mm2={radicand:.9g}")
     gap = math.sqrt(max(0, radicand))
     return np.array([along - gap, along + gap])
 
@@ -136,6 +143,17 @@ def surface_residual(matrix, source, target):
     return float(max(distances))
 
 
+def link_attachments(links, source, target):
+    """Pair named pin centres across endpoints to constrain their adjacent bodies."""
+    pins = {}
+    for link in links:
+        for role, pin in zip(("slider", "rocker"), link["pins"], strict=True):
+            if pin in target:
+                pins.setdefault(link[role], set()).add(pin)
+    return {part: tuple(np.array([solid_measure(shapes[pin])[1] for pin in sorted(names)])
+                        for shapes in (source, target)) for part, names in pins.items()}
+
+
 @dataclass
 class PoseModel:
     catalogue: dict
@@ -158,12 +176,20 @@ class PoseModel:
             slider = joints[link["slider"]]
             direction = unit(slider["axis"])
             a, b = np.asarray(link["points_mm"])
-            end = apply(transforms[link["rocker"]], b)
-            roots = slider_roots(a, direction, end, np.linalg.norm(b - a))
+            rocker = transforms[link["rocker"]]
+            end = apply(rocker, b)
+            try:
+                roots = slider_roots(a, direction, end, np.linalg.norm(b - a))
+            except ValueError as error:
+                raise ValueError(f"{link['id']} at driver value {value:g}: {error}; "
+                                 f"slider={slider['id']!r}, rocker={link['rocker']!r}, "
+                                 f"slider_axis={direction.tolist()}, rocker_matrix={rocker.round(9).tolist()}") from error
             amount = float(roots[link["branch"]])
             previous = travel.setdefault(slider["id"], amount)
             if abs(previous - amount) > .01:
-                raise ValueError(f"links disagree on travel of {slider['id']} at {value:g}")
+                raise ValueError(f"{link['id']} disagrees on travel of {slider['id']} at {value:g}: "
+                                 f"roots_mm={roots.tolist()}, selected_mm={amount:.9g}, "
+                                 f"expected_mm={previous:.9g}, tolerance_mm=0.01")
         for name, joint in joints.items():
             if joint["type"] == "prismatic":
                 start, stop = joint["range_mm"]
@@ -195,40 +221,54 @@ def fit_model(config, products=None):
     to_parts = read_shapes(config.path(config.settings["poses"][high]))
     source, target = ({name: shape for name, _, shape, _ in parts} for parts in (from_parts, to_parts))
     tolerance = settings.get("tolerance_mm", .05)
-    matrices, report = register(source, target, tolerance)
+    links = settings.get("links", [])
+    matrices, report = register(source, target, tolerance, attachments=link_attachments(links, source, target))
     joints = {}
+    bodies = {}
     for seed, matrix in sorted(matrices.items()):
         if np.allclose(matrix, IDENTITY, atol=1e-6):
             continue
         key = next((name for name, transform in joints.items()
                     if np.allclose(transform, matrix, rtol=0, atol=1e-4)), seed)
-        joints[key] = matrix
+        joints.setdefault(key, matrix)
+        bodies[seed] = key
 
-    def body(part):
-        return next((name for name, matrix in joints.items()
-                     if np.allclose(matrix, matrices[part], rtol=0, atol=1e-4)), None)
-
-    guesses = {name: {"id": name, "parts": sorted(part for part in matrices if body(part) == name),
+    guesses = {name: {"id": name, "parts": [part for part, body in bodies.items() if body == name],
                       "fit": True} for name in joints}
     # Explicit attachment metadata resolves ambiguous symmetric pins and tells
     # the fitter which bodies take part in each closed loop.
     exclusions = set()
-    for link in settings.get("links", []):
+    for link in links:
         exclusions.update([*link["parts"], *link.get("slider_parts", []), *link.get("rocker_parts", [])])
     for guess in guesses.values():
         guess["parts"] = [part for part in guess["parts"] if part not in exclusions]
-    guesses = {name: guess | joint_from_transform(joints[name], tolerance=tolerance)
+    guesses = {name: guess | joint_from_transform(joints[name], tolerance=tolerance, body=name)
                for name, guess in guesses.items() if guess["parts"]}
-    for link in settings.get("links", []):
-        slider, rocker = body(link["slider"]), body(link["rocker"])
+    for link in links:
+        slider, rocker = bodies.get(link["slider"]), bodies.get(link["rocker"])
+        if (guesses.get(slider, {}).get("type"), guesses.get(rocker, {}).get("type")) != ("prismatic", "revolute"):
+            raise ValueError(
+                f"expected moving prismatic slider and revolute rocker for {link['id']}: "
+                f"slider={link['slider']!r} {report.get(link['slider'])}, "
+                f"rocker={link['rocker']!r} {report.get(link['rocker'])}, tolerance_mm={tolerance:g}"
+            )
         a, b = [solid_measure(source[name])[1] for name in link["pins"]]
         direction = unit(guesses[slider]["axis"])
         end = apply(joints[rocker], b)
         expected = joints[slider][:3, 3] @ direction
-        roots = slider_roots(a, direction, end, np.linalg.norm(b - a))
-        branch = int(np.argmin(abs(roots - expected)))
-        if abs(roots[branch] - expected) > tolerance:
-            raise ValueError(f"attachment points do not reproduce the target for {link['id']}")
+        roots = None
+        try:
+            roots = slider_roots(a, direction, end, np.linalg.norm(b - a))
+            branch = int(np.argmin(abs(roots - expected)))
+            if abs(roots[branch] - expected) > tolerance:
+                raise ValueError("closest root is outside tolerance")
+        except ValueError as error:
+            raise ValueError(
+                f"attachment points do not reproduce the target for {link['id']}: {error}; "
+                f"slider={slider!r}, rocker={rocker!r}, roots_mm={None if roots is None else roots.tolist()}, "
+                f"expected_mm={expected:.9g}, tolerance_mm={tolerance:g}, "
+                f"slider_matrix={joints[slider].round(9).tolist()}, rocker_matrix={joints[rocker].round(9).tolist()}"
+            ) from error
         guesses[slider]["parts"].extend(link.get("slider_parts", []))
         guesses[rocker]["parts"].extend(link.get("rocker_parts", []))
         guesses[link["id"]] = {"id": link["id"], "type": "link", "fit": True, "parts": link["parts"],
