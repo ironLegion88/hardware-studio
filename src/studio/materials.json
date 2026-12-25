@@ -1,0 +1,11 @@
+{
+  "carbon-fibre": {"color": "#33383b", "roughness": 0.33, "twill": true},
+  "printed-matte": {"color": "#41464b", "roughness": 0.75, "grain": 0.12},
+  "tpu-tread": {"color": "#25282b", "roughness": 0.9, "grain": 0.22},
+  "pcb": {"color": "#254e42", "roughness": 0.46},
+  "anodised-aluminium": {"color": "#77828b", "roughness": 0.36, "metallic": 0.72},
+  "steel": {"color": "#a2aab0", "roughness": 0.29, "metallic": 0.84},
+  "brass": {"color": "#ba8c4f", "roughness": 0.3, "metallic": 0.76},
+  "rubber": {"color": "#252729", "roughness": 0.94, "grain": 0.18},
+  "placeholder-glass": {"color": "#8abcc0", "roughness": 0.2, "alpha": 0.28}
+}

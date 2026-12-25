@@ -14,7 +14,7 @@ LEGEND = {
 }
 
 
-def sketch_plate(path, model, anchors, parts):
+def sketch_plate(path, model, anchors, parts, credit=None):
     font = ImageFont.load_default(size=15)
     title_font = ImageFont.load_default(size=22)
     source = Image.open(model).convert("RGBA")
@@ -36,7 +36,8 @@ def sketch_plate(path, model, anchors, parts):
         columns[int(x > source.width / 2)].append((x, y, text, kind, pin["exposed"]))
     gutter = [max(180, round(max((font.getlength(e[2]) for e in col), default=0)) + 66) for col in columns]
     pad, title_y, pitch = gutter[0], 48, 21
-    min_width = 46 + sum(round(font.getlength(text)) + 26 for text in LEGEND.values())
+    min_width = max(46 + sum(round(font.getlength(text)) + 26 for text in LEGEND.values()),
+                    round(font.getlength(credit or "")) + 40)
     width = max(min_width, source.width + sum(gutter))
     height = max(source.height, pitch * max(map(len, columns))) + title_y + 74
     top = title_y + (height - title_y - 74 - source.height) // 2
@@ -83,5 +84,7 @@ def sketch_plate(path, model, anchors, parts):
         label(message, legend_x, height - 37, INK[kind])
         legend_x += font.getlength(message) + 26
     label("CAD illustration   ·   * Provisional origin", 20, height - 13, "#525965")
+    if credit:
+        label(credit, 20, height - 60, "#525965")
     image.save(path)
     write_text(path.with_suffix(".svg"), "\n".join([*svg, "</svg>", ""]))

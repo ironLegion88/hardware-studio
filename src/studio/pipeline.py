@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 import subprocess
 from contextlib import contextmanager
@@ -114,7 +115,8 @@ def kicad(config, tools):
 
 def bom(config):
     target = config.output / "bom.md"
-    write_text(target, make_bom(read_json(config.parts)["parts"]))
+    credit = config.settings.get("mechanism", {}).get("sketch_credit")
+    write_text(target, (f"{credit}\n\n" if credit else "") + make_bom(read_json(config.parts)["parts"]))
     return [item(config, target, "data", "Assembly bill of materials", "Part origins and quantities from parts.json")]
 
 
@@ -125,6 +127,7 @@ class RenderJob:
 
         self.config, self.tools, self.work = config, tools, work
         self.library = read_json(HERE / "looks.json")
+        self.materials = read_json(HERE / "materials.json")
         self.settings = config.settings.get("render", {})
         self.parts = {part["id"]: part for part in read_json(config.parts)["parts"]}
         self.names = {}
@@ -162,7 +165,7 @@ class RenderJob:
             step["parts"] = [self.keys[name] for name in step["parts"]]
         return steps
 
-    def render(self, camera, name, frames, *, steps=(), outlines=False, geometry=False):
+    def render(self, camera, name, frames, *, steps=(), outlines=False, geometry=False, motion=None, colourway=None):
         look = self.library[name] | self.settings.get("look_overrides", {}).get(name, {})
         job_path, records = self.work / "job.json", self.work / "records.json"
         settings = dict(self.settings)
@@ -170,13 +173,39 @@ class RenderJob:
             dict(spec, parts=[self.keys[part] for part in spec["parts"]])
             for spec in settings.get("dimensions", [])
         ]
-        write_json(job_path, {
+        parts = {}
+        colourway = colourway or {}
+        for key, base in self.parts.items():
+            part = parts[key] = dict(base)
+            if colourway.get("cad"):
+                part.pop("render_material", None)
+                part.pop("render_color", None)
+                continue
+            for rule in self.settings.get("materials", []):
+                if re.search(rule["pattern"], part["id"]):
+                    part.setdefault("render_material", rule["material"])
+                    if "color" in rule:
+                        part.setdefault("render_color", rule["color"])
+                    break
+            if isinstance(preset := part.get("render_material"), str):
+                finish = dict(self.materials[preset])
+                part["render_color"] = colourway.get(preset, part.get("render_color", finish.pop("color")))
+                part["render_material"] = finish
+        inputs = [{"t": t, "path": str(path)} for t, path in frames]
+        if motion is not None:
+            for frame, (value, matrices) in zip(inputs, motion, strict=True):
+                frame["driver"] = value
+                frame["transforms"] = {self.keys[part]: matrix.tolist() for part, matrix in matrices.items()}
+        payload = {
             "model": str(self.model), "records": str(records), "camera": camera, "look": look,
             "steps": steps, "outlines": outlines, "geometry": geometry, "settings": settings,
-            "parts": self.parts, "hidden": self.hidden,
+            "parts": parts, "hidden": self.hidden,
             "fit_ignore": [self.keys[n] for n in self.settings.get("fit_ignore", [])],
-            "frames": [{"t": t, "path": str(path)} for t, path in frames],
-        })
+            "frames": inputs,
+        }
+        if motion is not None:
+            payload["edge_look"] = self.library["line-art"] | {"outline": .8}
+        write_json(job_path, payload)
         run([self.tools.find("blender"), "-b", "-t", str(self.settings.get("threads", 4)),
              "--python-exit-code", "1", "-P", HERE / "blender/scene.py", "--", job_path])
         data = read_json(records)
@@ -212,7 +241,7 @@ def render(config, tools, job=None):
     return items
 
 
-def encode_loop(tools, paths, width, target, cap=8_000_000):
+def encode_loop(tools, paths, width, target, cap=8_000_000, *, name="explode", matte_color="#f6f8fa"):
     ffmpeg = tools.find("ffmpeg")
     duration = 5.6
     sequence = [*paths, *[paths[-1]] * 3, *paths[-2:0:-1], *[paths[0]] * 3]
@@ -222,12 +251,12 @@ def encode_loop(tools, paths, width, target, cap=8_000_000):
         source = Image.open(path).convert("RGBA")
         factor = min(width / source.width, 1080 / source.height)
         source = source.resize(tuple(max(1, round(n * factor)) for n in source.size), Image.Resampling.LANCZOS)
-        frame = Image.new("RGB", source.size, "#f6f8fa")
+        frame = Image.new("RGB", source.size, matte_color)
         frame.paste(source, (0, 0), source)
         images.append(frame)
     positions = {path: i for i, path in enumerate(paths)}
     ordered = [images[positions[path]] for path in sequence]
-    gif = target / "explode.gif"
+    gif = target / f"{name}.gif"
     for palette_size in (128, 64, 32):
         pal = [image.quantize(colors=palette_size) for image in ordered]
         pal[0].save(gif, save_all=True, append_images=pal[1:], duration=delay, loop=0, optimize=True)
@@ -240,13 +269,17 @@ def encode_loop(tools, paths, width, target, cap=8_000_000):
     try:
         run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-framerate", str(1000 / delay),
              "-i", target / ".movie-%03d.png", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
-             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", target / "explode.mp4"])
+             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", target / f"{name}.mp4"])
     finally:
         for i in range(len(ordered)):
             (target / f".movie-{i:03}.png").unlink()
 
 
-def explode(config, tools, job=None):
+def explode(config, tools, job=None, *, from_pose=None):
+    if config.settings.get("mechanism"):
+        from .sequence import run_sequence
+
+        return run_sequence(config, tools, kind="explode", from_pose=from_pose)
     if job is None:
         with workspace(config) as work:
             return explode(config, tools, RenderJob(config, tools, work))
@@ -286,7 +319,7 @@ def explode(config, tools, job=None):
     ]
 
 
-def sketch(config, tools, job=None):
+def sketch(config, tools, job=None, *, motion=None, plate=None):
     from .sketch import sketch_plate
 
     if job is None:
@@ -294,11 +327,14 @@ def sketch(config, tools, job=None):
             return sketch(config, tools, RenderJob(config, tools, work))
     time = 1 if config.explode else 0
     model = job.work / "sketch-model.png"
-    geometry = job.render(job.camera("sketch_camera"), "blueprint", [(time, model)],
-                          steps=job.steps() if time else (), geometry=True, outlines=True)
+    if plate is None:
+        geometry = job.render(job.camera("sketch_camera"), "line-art" if motion else "blueprint", [(time, model)],
+                              steps=job.steps() if time else (), geometry=True, outlines=True, motion=motion)
+        anchors = geometry[0]["anchors"]
+    else:
+        model, anchors = plate
     target = config.output / "renders" / "sketch.png"
     target.parent.mkdir(parents=True, exist_ok=True)
-    anchors = geometry[0]["anchors"]
     parts = {p["id"]: p for p in job.parts.values()}
     selected = job.settings.get("sketch_labels")
     drawings = [(target, "Labelled assembly drawing", anchors)]
@@ -312,13 +348,17 @@ def sketch(config, tools, job=None):
         ]
     items = []
     for path, caption, callouts in drawings:
-        sketch_plate(path, model, callouts, parts)
+        sketch_plate(path, model, callouts, parts, config.settings.get("mechanism", {}).get("sketch_credit"))
         items.extend(item(config, entry, "render", caption, DRAWING)
                      for entry in (path, path.with_suffix(".svg")))
     return items
 
 
 def build(config, tools):
+    if config.settings.get("mechanism"):
+        from .sequence import run_sequence
+
+        return run_sequence(config, tools)
     items = []
 
     def step(name, fn, *args):
@@ -349,3 +389,9 @@ def build(config, tools):
     update_manifest(config, items)
     print(f"manifest: {perf_counter() - start:.3f} s", flush=True)
     return items
+
+
+def pose(config, tools):
+    from .sequence import run_sequence
+
+    return run_sequence(config, tools, kind="pose")

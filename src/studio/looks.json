@@ -136,6 +136,13 @@
     ],
     "outline": 1.85
   },
+  "line-art": {
+    "type": "drawing",
+    "background": "#f4f0e9",
+    "inks": ["#263239", "#515962", "#354e5b", "#527a7e"],
+    "colours": ["#f8f4ed", "#d9dad5", "#c5dcd9", "#e9ebe7", "#cbd0d2", "#e4eeeb"],
+    "outline": 1.9
+  },
   "lit-day": {
     "type": "lit",
     "background": null,

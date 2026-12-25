@@ -32,7 +32,8 @@ def write_text(path, text):
 def origin_fields(name, defaults):
     if PLACEHOLDERS.search(name):
         origin = "placeholder"
-    elif FASTENERS.search(name.replace("_", " ")) or VENDORS.search(name):
+    elif (FASTENERS.search(name.replace("_", " ")) or VENDORS.search(name)
+          or (defaults.get("bought") and re.search(defaults["bought"], name))):
         origin = "bought"
     else:
         origin = defaults.get("default", "designed")
