@@ -7,11 +7,11 @@ from pathlib import Path
 
 import bpy
 from bpy_extras.object_utils import world_to_camera_view
-from mathutils import Vector
+from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from studio.motion import image_point, offsets  # noqa: E402
+from studio.motion import image_point, offsets, smootherstep  # noqa: E402
 
 
 def box(objects):
@@ -36,6 +36,30 @@ def material(name, color, finish):
     inputs["Subsurface Weight"].default_value = finish.get("subsurface", 0)
     inputs["Subsurface Radius"].default_value = (1, .9, .8)
     inputs["Subsurface Scale"].default_value = .002
+    inputs["Alpha"].default_value = finish.get("alpha", 1)
+    if finish.get("grain") or finish.get("twill"):
+        nodes, links = mat.node_tree.nodes, mat.node_tree.links
+        coords = nodes.new("ShaderNodeTexCoord")
+        texture = nodes.new("ShaderNodeTexNoise")
+        texture.inputs["Scale"].default_value = 1550
+        links.new(coords.outputs["Object"], texture.inputs["Vector"])
+        height = texture.outputs["Fac"]
+        if finish.get("twill"):
+            # A fine diagonal band modulated by alternating crossing strands.
+            weave = nodes.new("ShaderNodeTexWave")
+            weave.bands_direction = "DIAGONAL"
+            weave.inputs["Scale"].default_value = 360
+            links.new(coords.outputs["Object"], weave.inputs["Vector"])
+            multiply = nodes.new("ShaderNodeMath")
+            multiply.operation = "MULTIPLY"
+            links.new(weave.outputs["Fac"], multiply.inputs[0])
+            links.new(height, multiply.inputs[1])
+            height = multiply.outputs[0]
+        bump = nodes.new("ShaderNodeBump")
+        bump.inputs["Strength"].default_value = finish.get("grain", .18)
+        bump.inputs["Distance"].default_value = .00025
+        links.new(height, bump.inputs["Height"])
+        links.new(bump.outputs[0], inputs["Normal"])
     return mat
 
 
@@ -101,9 +125,13 @@ def drawing(scene, objects, parts, look, outlines):
             obj.data.materials.clear()
             obj.data.materials.append(mats[kind])
     scene.view_settings.view_transform = "Standard"
-    scene.cycles.samples = 8 if outlines else 4
+    scene.cycles.samples = look.get("samples", 4)
     if not outlines:
         return
+    draw_edges(scene, objects, drawing_origin, look)
+
+
+def draw_edges(scene, objects, origin, look):
     scene.render.use_freestyle = True
     layer = scene.view_layers[0]
     layer.use_freestyle = True
@@ -111,9 +139,10 @@ def drawing(scene, objects, parts, look, outlines):
     fs.crease_angle = math.radians(132)
     for lines in list(fs.linesets):
         fs.linesets.remove(lines)
-    for kind, ink in zip(mats, look["inks"], strict=True):
+    styles = []
+    for kind, ink in zip(("designed", "bought", "adapted", "placeholder"), look["inks"], strict=True):
         group = [obj for name, obj in objects.items()
-                 if drawing_origin(name) == kind and not obj.hide_render]
+                 if origin(name) == kind and not obj.hide_render]
         if not group:
             continue
         coll = bpy.data.collections.new(kind)
@@ -126,12 +155,14 @@ def drawing(scene, objects, parts, look, outlines):
         lineset.select_silhouette = lineset.select_border = lineset.select_external_contour = True
         lineset.select_crease = kind != "placeholder"
         style = lineset.linestyle
+        styles.append(style)
         style.color = srgb(ink)
         style.thickness = look["outline"]
         style.caps = "ROUND"
         if kind == "placeholder" and look.get("dashed_placeholders", True):
             style.use_dashed_line = True
             style.dash1, style.gap1 = 6, 4
+    return styles
 
 
 def lighting(scene, objects, parts, look, settings, span, centre):
@@ -293,7 +324,7 @@ def main(job):
     parts = job["parts"]
     if objects.keys() != parts.keys():
         raise ValueError(f"model/metadata node mismatch: {objects.keys() ^ parts.keys()}")
-    initial = {name: obj.location.copy() for name, obj in objects.items()}
+    initial = {name: obj.matrix_world.copy() for name, obj in objects.items()}
     for name, obj in objects.items():
         obj.hide_render = name in job["hidden"]
     visible = [obj for obj in objects.values() if not obj.hide_render]
@@ -309,33 +340,67 @@ def main(job):
     settings = job["settings"]
     look = job["look"]
     cam = camera(scene, job["camera"])
+    framing = settings.get("explode_framing") if job["steps"] else None
+    if framing:
+        if "ortho_mm" not in job["camera"] or cam.data.type != "ORTHO":
+            raise ValueError("explode_framing requires a fixed orthographic starting camera")
+        camera_start = cam.location.copy()
+        camera_delta = (Vector(framing["target"]) - Vector(job["camera"]["target"])) * .001
+        scale_start = job["camera"]["ortho_mm"] * .001
+        scale_delta = framing["ortho_mm"] * .001 - scale_start
     low, high = box(visible)
+    ground = None
+    staged_edges = []
     if look["type"] == "drawing":
         drawing(scene, objects, parts, look, job["outlines"])
     else:
         lighting(scene, objects, parts, look, settings, max(high - low), (low + high) / 2)
+        if job["outlines"] and "edge_look" in job:
+            staged_edges = draw_edges(scene, objects, lambda name: parts[name]["origin"], job["edge_look"])
+        if "shadow_plane_mm" in settings or settings.get("shadow_at_bounds"):
+            height = settings.get("shadow_plane_mm", 0)
+            bpy.ops.mesh.primitive_plane_add(size=20, location=(0, 0, height * .001))
+            ground = bpy.context.object
+            ground.is_shadow_catcher = True
     fit_objects = [obj for obj in visible if obj.name not in job["fit_ignore"]] or visible
 
-    def stage(time):
-        moves = offsets(job["steps"], time)
+    def stage(frame):
+        moves = offsets(job["steps"], frame["t"], settings.get("explode_ease", "spring"))
+        poses = frame.get("transforms", {})
         for name, obj in objects.items():
-            obj.location = initial[name] + Vector(moves.get(name, (0, 0, 0))) * .001
+            basis = initial[name]
+            if name in poses:
+                transform = Matrix(poses[name])
+                transform.translation *= .001
+                basis = transform @ basis
+            obj.matrix_world = basis
+            obj.location += Vector(moves.get(name, (0, 0, 0))) * .001
         bpy.context.view_layer.update()
+        if ground and settings.get("shadow_at_bounds"):
+            ground.location.z = box(visible)[0].z - .001
 
     records = []
     if not job["camera"].get("animated_fit"):
-        stage(max(frame["t"] for frame in job["frames"]))
+        stage(max(job["frames"], key=lambda frame: frame["t"]))
         fit(scene, cam, fit_objects, job["camera"])
     for frame in job["frames"]:
-        stage(frame["t"])
+        stage(frame)
+        for style in staged_edges:
+            style.alpha = smootherstep(frame["t"] / .35)
         if job["camera"].get("animated_fit"):
             fit(scene, cam, fit_objects, job["camera"], frame["t"])
+        if framing:
+            blend = smootherstep(frame["t"] / framing.get("duration", 1))
+            cam.location = camera_start + blend * camera_delta
+            cam.data.ortho_scale = scale_start + blend * scale_delta
         bpy.context.view_layer.update()
         if job["geometry"]:
             records.append({
                 "t": frame["t"], "anchors": anchors(scene, cam, objects, parts, frame["t"]),
                 "dimensions": dimensions(scene, cam, objects, settings.get("dimensions", [])),
             })
+            if "driver" in frame:
+                records[-1]["driver"] = frame["driver"]
         scene.render.filepath = frame["path"]
         bpy.ops.render.render(write_still=True)
     Path(job["records"]).write_text(json.dumps(records), encoding="utf-8")

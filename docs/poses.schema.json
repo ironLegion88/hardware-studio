@@ -2,31 +2,188 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Assembly poses",
   "type": "object",
-  "required": ["joints", "poses"],
+  "required": [
+    "joints",
+    "poses"
+  ],
   "properties": {
     "joints": {
       "type": "array",
       "items": {
-        "type": "object",
-        "required": ["id", "parts", "type", "pivot_mm", "axis", "range_deg"],
-        "properties": {
-          "id": {"type": "string", "minLength": 1},
-          "parts": {"type": "array", "minItems": 1, "items": {"type": "string"}},
-          "type": {"const": "revolute"},
-          "pivot_mm": {"$ref": "#/$defs/vector"},
-          "axis": {"$ref": "#/$defs/vector"},
-          "range_deg": {
-            "type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}
-          }
-        }
+        "$ref": "#/$defs/joint"
       }
     },
     "poses": {
       "type": "object",
-      "additionalProperties": {"type": "object", "additionalProperties": {"type": "number"}}
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "number"
+        }
+      }
+    },
+    "driver": {
+      "type": "object",
+      "required": [
+        "id",
+        "range",
+        "values"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "range": {
+          "$ref": "#/$defs/range"
+        },
+        "values": {
+          "type": "object",
+          "minProperties": 2,
+          "additionalProperties": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "fit_baseline": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/joint"
+      }
     }
   },
   "$defs": {
-    "vector": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}}
+    "vector": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "number"
+      }
+    },
+    "range": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "number"
+      }
+    },
+    "joint": {
+      "type": "object",
+      "required": [
+        "id",
+        "parts",
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parts": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        },
+        "type": {
+          "enum": [
+            "revolute",
+            "prismatic",
+            "link"
+          ]
+        },
+        "fit": {
+          "type": "boolean"
+        },
+        "axis": {
+          "$ref": "#/$defs/vector"
+        },
+        "pivot_mm": {
+          "$ref": "#/$defs/vector"
+        },
+        "range_deg": {
+          "$ref": "#/$defs/range"
+        },
+        "range_mm": {
+          "$ref": "#/$defs/range"
+        },
+        "points_mm": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "$ref": "#/$defs/vector"
+          }
+        },
+        "slider": {
+          "type": "string"
+        },
+        "rocker": {
+          "type": "string"
+        },
+        "branch": {
+          "enum": [
+            0,
+            1
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "revolute"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "axis",
+              "pivot_mm",
+              "range_deg"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "prismatic"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "axis",
+              "range_mm"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "link"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "axis",
+              "points_mm",
+              "slider",
+              "rocker",
+              "branch"
+            ]
+          }
+        }
+      ]
+    }
   }
 }

@@ -4,7 +4,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-LOOKS = ("readme-light", "readme-dark", "blueprint", "lit-day", "lit-lamp")
+LOOKS = ("readme-light", "readme-dark", "blueprint", "lit-day", "lit-lamp", "line-art")
 ORIGINS = ("designed", "bought", "adapted", "placeholder")
 
 
@@ -37,7 +37,12 @@ def load_config(path):
     path = Path(path).resolve()
     root = path.parent
     data = tomllib.loads(path.read_text(encoding="utf-8"))
-    source = data["sources"]
+    source = data.get("sources", {})
+    if data.get("mechanism"):
+        reference = data["poses"][data["mechanism"]["from"]]
+        if "step" in source and (root / source["step"]).resolve() != (root / reference).resolve():
+            raise ValueError("sources.step must match the mechanism reference pose")
+        source = data["sources"] = source | {"step": reference}
     project = data["project"]
     assembly = data.get("assembly", project)
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", project) or not re.fullmatch(r"[a-zA-Z0-9_-]+", assembly):

@@ -32,7 +32,8 @@ def write_text(path, text):
 def origin_fields(name, defaults):
     if PLACEHOLDERS.search(name):
         origin = "placeholder"
-    elif FASTENERS.search(name.replace("_", " ")) or VENDORS.search(name):
+    elif (FASTENERS.search(name.replace("_", " ")) or VENDORS.search(name)
+          or (defaults.get("bought") and re.search(defaults["bought"], name))):
         origin = "bought"
     else:
         origin = defaults.get("default", "designed")
@@ -127,6 +128,8 @@ def update_manifest(config, items):
     old = read_json(config.manifest) if config.manifest.exists() else {"project": config.project, "items": []}
     if old["project"] != config.project:
         raise ValueError("manifest project does not match config")
+    if "manifest_credit" in config.settings:
+        old["credit"] = config.settings["manifest_credit"]
     existing = {entry["path"]: entry for entry in old["items"]}
     for entry in items:
         previous = existing.get(entry["path"], {})

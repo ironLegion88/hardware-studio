@@ -1,4 +1,5 @@
 import math
+import re
 
 from .config import vector
 
@@ -14,7 +15,9 @@ def motion_steps(record, ids, assembly, delays):
         raise ValueError("explode.json must match the configured assembly")
     steps = []
     for index, step in enumerate(record["steps"]):
-        names = step["parts"]
+        names = step["parts"] if "parts" in step else sorted(
+            name for name in ids if re.search(step["pattern"], name)
+        )
         unknown = set(names) - ids
         if unknown:
             raise ValueError(f"explode.json references unknown parts: {sorted(unknown)}")
@@ -31,15 +34,28 @@ def motion_steps(record, ids, assembly, delays):
     return steps
 
 
-def offsets(steps, time):
+def offsets(steps, time, ease="spring"):
     result = {}
     for step in steps:
-        fraction = 1.0 if time >= 1 else spring(time, step["delay"])
+        fraction = phase(time, step["delay"], ease)
         for name in step["parts"]:
             result[name] = [old + delta * fraction for old, delta in zip(
                 result.get(name, (0, 0, 0)), step["offset"], strict=True
             )]
     return result
+
+
+def smootherstep(value):
+    t = min(1, max(0, value))
+    return t**3 * (10 + t * (-15 + 6 * t))
+
+
+def phase(time, delay, ease):
+    if ease == "smootherstep":
+        return smootherstep((time - delay * .65) / .51)
+    if ease != "spring":
+        raise ValueError(f"unknown explode easing {ease}")
+    return 1.0 if time >= 1 else spring(time, delay)
 
 
 def image_point(x, y, width, height):
