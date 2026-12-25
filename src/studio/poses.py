@@ -268,11 +268,13 @@ def fit_model(config, products=None):
                 record.update(status="rigid", rms_mm=error, endpoint_rms_mm=error, method="surface")
                 break
     model.catalogue = merge_catalogue(config.path(settings.get("catalogue", "poses.json")), fitted)
+    rest = model.at(low)
     endpoint = model.at(high)
     for name, record in report.items():
         if record["status"] == "rigid":
             matrix = endpoint.get(name, IDENTITY)
             a, b = (landmarks(shapes[name]) for shapes in (source, target))
+            record["source_rms_mm"] = residual(rest[name], a, a) if name in rest else 0.0
             error = (math.inf if record.get("method") == "surface" else residual(matrix, a, b))
             if error > tolerance:
                 error = surface_residual(matrix, source[name], target[name])

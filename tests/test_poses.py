@@ -119,6 +119,7 @@ def test_fit_step_and_solve_linkage(linkage):
     model = fit_model(linkage)
     assert set(row["status"] for row in model.report.values()) == {"rigid"}
     assert max(row["endpoint_rms_mm"] for row in model.report.values()) < .001
+    assert max(row["source_rms_mm"] for row in model.report.values()) < .001
     joints = {joint["id"]: joint for joint in model.catalogue["joints"]}
     rocker = joints["Arm"]
     assert np.allclose(np.abs(rocker["axis"]), [0, 0, 1], atol=1e-6)

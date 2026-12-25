@@ -109,7 +109,8 @@ def run_sequence(config, tools, *, kind="build", from_pose=None):
     write_json(report, {"parts": model.report})
     entries.append(item(config, report, "data", "Registration and endpoint residuals", "STEP geometry fit"))
     blockers = [part for part, row in model.report.items() if row["status"] != "rigid"
-                or row.get("endpoint_rms_mm", 0) > settings.get("tolerance_mm", .05)]
+                or max(row.get("endpoint_rms_mm", 0), row.get("source_rms_mm", 0))
+                > settings.get("tolerance_mm", .05)]
     if blockers:
         raise ValueError("pose endpoint audit failed; see registration.json: " + ", ".join(blockers))
     if kind == "build":
