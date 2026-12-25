@@ -146,9 +146,11 @@ class RenderJob:
             ], compress=False)
         self.parts = {key: self.parts[name] for key, name in self.names.items()}
         self.keys = {name: key for key, name in self.names.items()}
+        hide_pattern = self.settings.get("hide_pattern")
         self.hidden = [
             key for key, part in self.parts.items()
             if self.names[key] in self.settings.get("hide", []) or
+            (hide_pattern and re.search(hide_pattern, self.names[key])) or
             (self.settings.get("hide_placeholders", False) and part["origin"] == "placeholder")
         ]
 

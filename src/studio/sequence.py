@@ -33,6 +33,14 @@ def driver_value(t, driver, timing):
     return lo + progress * (hi - lo)
 
 
+def interference_values(driver, settings):
+    count = settings.get("frame_count", 25)
+    evenly_spaced = sample_times(settings.get("interference_count", count))
+    uniform = np.linspace(*driver["range"], len(evenly_spaced))
+    rendered = [driver_value(t, driver, settings.get("timing", {})) for t in sample_times(count)]
+    return sorted(set(uniform.tolist()) | set(rendered))
+
+
 def sequence(job, root, name, looks, times, motion, *, steps=()):
     config = job.config
     camera = next(iter(config.cameras.values()))
@@ -66,6 +74,7 @@ def sequence(job, root, name, looks, times, motion, *, steps=()):
 def stills(job, model, root, settings):
     config = job.config
     camera = next(iter(config.cameras.values()))
+    job.settings = job.settings | job.settings.get("stills", {})
     entries = []
     for look in config.looks:
         frames, motion = [], []
@@ -132,9 +141,9 @@ def run_sequence(config, tools, *, kind="build", from_pose=None):
         start = perf_counter()
         ignore = settings.get("interference_ignore")
         excluded = [part for part in model.shapes if ignore and re.search(ignore, part)]
-        values = np.linspace(*driver["range"], settings.get("interference_count", settings.get("frame_count", 25)))
+        values = interference_values(driver, settings)
         path = config.output / "interference.json"
-        write_json(path, check(model, values.tolist(), settings.get("clearance_mm", 1), excluded) | {
+        write_json(path, check(model, values, settings.get("clearance_mm", 1), excluded) | {
             "excluded": excluded,
         })
         entries.append(item(config, path, "data", "Solid interference and clearance", "STEP solid separation"))

@@ -9,6 +9,7 @@ Paths resolve against the directory containing `studio.toml`. Coordinates and di
 | `project` | Required file-safe identifier for the manifest |
 | `assembly` | File-safe assembly identifier, defaults to `project` |
 | `credit` | Optional default credit added to generated manifest entries |
+| `manifest_credit` | Optional single assembly-level credit at the top of the media manifest |
 | `parts` | Part records, defaults to `cad/parts.json` |
 | `explode` | Optional path to the translation steps |
 | `output` | Output directory, defaults to `media` |
@@ -51,11 +52,13 @@ Add one `[cameras.NAME]` table per view. A still is generated for each camera an
 | `frame_times` | Optional increasing samples between 0 and 1 inclusive, otherwise evenly spaced |
 | `loop_width` | Target loop width in pixels, defaults to 800. For tall images the encoder caps the height at 1080 px. |
 | `hide` | Array of part IDs to omit from stills, animations, and sketches |
+| `hide_pattern` | Regular expression for part IDs to omit from all views |
 | `hide_placeholders` | Also omit placeholder-origin parts, defaults to false |
 | `sketch_labels` | Optional list of visible part IDs for the README drawing. With this set, the studio also writes the full drawing as `sketch-detail.png` and `sketch-detail.svg`. |
 | `fit_ignore` | Part IDs omitted from camera fitting but still rendered |
 | `render_nodes` | When using `sources.render_glb`, give every mesh name as imported into Blender |
 | `step_delays` | Map explode labels to spring delays within 0–1 |
+| `explode_framing` | Optional fixed-orientation dolly for a mechanism disassembly. Supply final `target`, final `ortho_mm`, and optionally `duration` as a fraction of the sequence. |
 | `light_target`, `light_scale` | Optional light aim in mm and scale relative to the preset rig. The defaults use the visible bounds. |
 | `look_overrides.NAME` | Optional per-project overrides of the preset data keys. `background = false` preserves alpha. For drawing looks, `override_origins` enables a part's `drawing_origin` and `dashed_placeholders` controls dashed lines. |
 | `dimensions` | Array of dimension definitions for per-frame projection metadata |
@@ -108,6 +111,8 @@ Set `tolerance_mm` to override the default 0.05 mm endpoint tolerance. The build
 before animating a failed registration. `interference_ignore` can exclude explicitly
 named reference geometry via a regular expression. `sketch_credit` adds one assembly
 credit to the drawing and BOM. The full build writes the clearance report and stills.
+The scan checks every rendered transformation angle and the configured number of
+evenly spaced angles across the same range.
 
 `studio pose` renders just the fitted transformation. `studio explode --from-pose NAME`
 uses either fitted endpoint as the start of disassembly. Without the flag it uses
@@ -133,6 +138,9 @@ cad = true
 The first matching rule applies, with explicit part values taking precedence.
 See the [material library](../src/studio/materials.json) for supported preset names.
 `render.shadow_plane_mm` can set the height of a shadow catcher for lit renders.
+For mechanism stills, `render.stills` can override render settings. Set
+`render.stills.shadow_at_bounds = true` to place a shadow catcher immediately
+below each pose.
 
 ## Executables
 

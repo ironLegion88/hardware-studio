@@ -28,6 +28,7 @@ from studio.poses import (
 )
 from studio.records import read_json
 from studio.registration import IDENTITY, apply, register, rigid
+from studio.sequence import driver_value, interference_values
 
 
 def box(x, y, z, width, length, height):
@@ -177,6 +178,29 @@ def test_interference_reports_forced_overlap():
         {"parts": ["slide", "fixed"], "gap_mm": 0, "status": "overlap", "overlap_mm3": pytest.approx(8)},
     ]
     assert not result["frames"][2]["contacts"]
+
+
+def test_endpoint_overlap_is_not_a_mate():
+    source = {"slide": box(0, 0, 0, 4, 4, 4), "fixed": box(2, 0, 0, 4, 4, 4)}
+    target = source | {"slide": moved(source["slide"], rigid(np.eye(3), [1, 0, 0]))}
+    model = PoseModel({
+        "driver": {"range": [0, 1]},
+        "joints": [{"id": "slide", "parts": ["slide"], "type": "prismatic", "axis": [1, 0, 0],
+                    "range_mm": [0, 1]}],
+    }, source, target, {})
+    result = check(model, [0, 1])
+    assert not result["mates"]
+    assert result["frames"][0]["contacts"][0]["overlap_mm3"] == pytest.approx(32)
+    assert result["frames"][1]["contacts"][0]["overlap_mm3"] == pytest.approx(48)
+
+
+def test_interference_includes_rendered_driver_samples():
+    driver = {"range": [0, 90]}
+    settings = {"frame_count": 5, "interference_count": 4}
+    values = interference_values(driver, settings)
+    assert 30 in values and 60 in values
+    assert driver_value(.25, driver, {}) in values
+    assert values[0] == 0 and values[-1] == 90
 
 
 @pytest.mark.blender

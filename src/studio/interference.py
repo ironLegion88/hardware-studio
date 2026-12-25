@@ -40,6 +40,11 @@ def overlap_volume(a, b):
     return max(0.0, volume)
 
 
+def endpoints_touch(source, target, first, second):
+    volumes = [overlap_volume(shapes[first], shapes[second]) for shapes in (source, target)]
+    return all(volume is not None and volume <= 1e-6 for volume in volumes)
+
+
 def check(model, values, clearance=1, excluded=(), mate_tolerance=.001):
     if clearance <= 0 or mate_tolerance < 0:
         raise ValueError("clearance must be positive and mate tolerance nonnegative")
@@ -69,8 +74,13 @@ def check(model, values, clearance=1, excluded=(), mate_tolerance=.001):
 
     first = {index for index, distance in measure(model.shapes, prepared(model.shapes))
              if distance is not None and distance <= mate_tolerance}
-    last = {index for index, distance in measure(model.targets, first & set(prepared(model.targets)))
-            if distance is not None and distance <= mate_tolerance}
+    last = set()
+    for index, distance in measure(model.targets, first & set(prepared(model.targets))):
+        if distance is None or distance > mate_tolerance:
+            continue
+        names_at_pair = [names[i] for i in pairs[index]]
+        if endpoints_touch(model.shapes, model.targets, *names_at_pair):
+            last.add(index)
     frames = []
     for value in values:
         matrices = model.solve(value)[0]

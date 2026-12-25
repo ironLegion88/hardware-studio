@@ -11,7 +11,7 @@ from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from studio.motion import image_point, offsets  # noqa: E402
+from studio.motion import image_point, offsets, smootherstep  # noqa: E402
 
 
 def box(objects):
@@ -139,6 +139,7 @@ def draw_edges(scene, objects, origin, look):
     fs.crease_angle = math.radians(132)
     for lines in list(fs.linesets):
         fs.linesets.remove(lines)
+    styles = []
     for kind, ink in zip(("designed", "bought", "adapted", "placeholder"), look["inks"], strict=True):
         group = [obj for name, obj in objects.items()
                  if origin(name) == kind and not obj.hide_render]
@@ -154,12 +155,14 @@ def draw_edges(scene, objects, origin, look):
         lineset.select_silhouette = lineset.select_border = lineset.select_external_contour = True
         lineset.select_crease = kind != "placeholder"
         style = lineset.linestyle
+        styles.append(style)
         style.color = srgb(ink)
         style.thickness = look["outline"]
         style.caps = "ROUND"
         if kind == "placeholder" and look.get("dashed_placeholders", True):
             style.use_dashed_line = True
             style.dash1, style.gap1 = 6, 4
+    return styles
 
 
 def lighting(scene, objects, parts, look, settings, span, centre):
@@ -337,16 +340,28 @@ def main(job):
     settings = job["settings"]
     look = job["look"]
     cam = camera(scene, job["camera"])
+    framing = settings.get("explode_framing") if job["steps"] else None
+    if framing:
+        if "ortho_mm" not in job["camera"] or cam.data.type != "ORTHO":
+            raise ValueError("explode_framing requires a fixed orthographic starting camera")
+        camera_start = cam.location.copy()
+        camera_delta = (Vector(framing["target"]) - Vector(job["camera"]["target"])) * .001
+        scale_start = job["camera"]["ortho_mm"] * .001
+        scale_delta = framing["ortho_mm"] * .001 - scale_start
     low, high = box(visible)
+    ground = None
+    staged_edges = []
     if look["type"] == "drawing":
         drawing(scene, objects, parts, look, job["outlines"])
     else:
         lighting(scene, objects, parts, look, settings, max(high - low), (low + high) / 2)
         if job["outlines"] and "edge_look" in job:
-            draw_edges(scene, objects, lambda name: parts[name]["origin"], job["edge_look"])
-        if "shadow_plane_mm" in settings:
-            bpy.ops.mesh.primitive_plane_add(size=20, location=(0, 0, settings["shadow_plane_mm"] * .001))
-            bpy.context.object.is_shadow_catcher = True
+            staged_edges = draw_edges(scene, objects, lambda name: parts[name]["origin"], job["edge_look"])
+        if "shadow_plane_mm" in settings or settings.get("shadow_at_bounds"):
+            height = settings.get("shadow_plane_mm", 0)
+            bpy.ops.mesh.primitive_plane_add(size=20, location=(0, 0, height * .001))
+            ground = bpy.context.object
+            ground.is_shadow_catcher = True
     fit_objects = [obj for obj in visible if obj.name not in job["fit_ignore"]] or visible
 
     def stage(frame):
@@ -361,6 +376,8 @@ def main(job):
             obj.matrix_world = basis
             obj.location += Vector(moves.get(name, (0, 0, 0))) * .001
         bpy.context.view_layer.update()
+        if ground and settings.get("shadow_at_bounds"):
+            ground.location.z = box(visible)[0].z - .001
 
     records = []
     if not job["camera"].get("animated_fit"):
@@ -368,8 +385,14 @@ def main(job):
         fit(scene, cam, fit_objects, job["camera"])
     for frame in job["frames"]:
         stage(frame)
+        for style in staged_edges:
+            style.alpha = smootherstep(frame["t"] / .35)
         if job["camera"].get("animated_fit"):
             fit(scene, cam, fit_objects, job["camera"], frame["t"])
+        if framing:
+            blend = smootherstep(frame["t"] / framing.get("duration", 1))
+            cam.location = camera_start + blend * camera_delta
+            cam.data.ortho_scale = scale_start + blend * scale_delta
         bpy.context.view_layer.update()
         if job["geometry"]:
             records.append({
