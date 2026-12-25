@@ -20,6 +20,7 @@ Paths resolve against the directory containing `studio.toml`. Coordinates and di
 | `sources.render_glb` | Optional local uncompressed, Z-up-on-import GLB for detailed renders. Name meshes as in the render part records. The named export still comes from STEP. |
 | `origins.default` | Fallback origin, defaults to `designed` |
 | `origins.adapted_from` | Inline table with `name` and optional `url` and `licence`. Required with an adapted fallback. |
+| `origins.bought` | Optional regular expression for additional bought product names. Placeholder names take precedence. |
 
 Configure a STEP source, boards, or both. Use `looks = []` and omit camera tables for geometry-only STEP projects. A boards-only project needs no camera tables.
 
@@ -60,6 +61,78 @@ Add one `[cameras.NAME]` table per view. A still is generated for each camera an
 | `dimensions` | Array of dimension definitions for per-frame projection metadata |
 
 A dimension definition has `axis` (label), `parts` (IDs for combined bounds), `corners` (two XYZ corners where 0 is min and 1 is max), and `offset_mm` (the displacement of the dimension line). Optional `mm` supplies the nominal annotated length. The tool otherwise computes the segment length from the mesh bounds.
+
+## Mechanisms
+
+Use matching STEP product IDs. The export named by `from` provides the rest geometry; if
+`sources.step` is also set, it must be the same file. A fixed `ortho_mm` and aim keep
+the rendered frames registered across all looks and both sequences.
+
+```toml
+[poses]
+flat = "cad/flat.step"
+raised = "cad/raised.step"
+
+[mechanism]
+from = "flat"
+to = "raised"
+driver = "angle"
+values = {flat = 0, raised = 47}
+timing = {ease = "smootherstep", settle = 0.05}
+looks = ["lit-day", "line-art"]
+stills = {flat = 0, halfway = 23.5, raised = 47}
+catalogue = "cad/poses.json"
+explode_from = "raised"
+explode_looks = ["lit-day", "line-art"]
+frame_count = 25
+interference_count = 31
+clearance_mm = 1.0
+
+[[mechanism.links]]
+id = "coupler"
+slider = "Slider"
+rocker = "Arm"
+pins = ["Slider pin", "Pivot pin"]
+parts = ["Link"]
+rocker_parts = ["Pivot pin"]
+```
+
+Each link takes representative slider and rocker product IDs. Its two pin product
+centres give the reference attachment points in slider-to-rocker order. Use
+`slider_parts` or `rocker_parts` to assign symmetric hardware whose geometry alone
+does not determine its spin. The solver selects the closure branch that reaches the
+target STEP. Motion timing uses normalized time with either `smootherstep` or `linear`;
+`settle` is the fraction held at the target. Timing describes the rendered sequence.
+
+Set `tolerance_mm` to override the default 0.05 mm endpoint tolerance. The build stops
+before animating a failed registration. `interference_ignore` can exclude explicitly
+named reference geometry via a regular expression. `sketch_credit` adds one assembly
+credit to the drawing and BOM. The full build writes the clearance report and stills.
+
+`studio pose` renders just the fitted transformation. `studio explode --from-pose NAME`
+uses either fitted endpoint as the start of disassembly. Without the flag it uses
+`explode_from` or the target pose. An explode step can supply a `pattern` regular
+expression in place of explicit `parts`. Set `render.explode_ease = "smootherstep"`
+for independently staged ease-in and ease-out or leave the default spring.
+
+## Material assignments
+
+```toml
+[[render.materials]]
+pattern = "(?i)printed bracket"
+material = "printed-matte"
+color = "#465158"
+
+[render.colourways.light]
+printed-matte = "#c4c8c9"
+
+[render.colourways.cad]
+cad = true
+```
+
+The first matching rule applies, with explicit part values taking precedence.
+See the [material library](../src/studio/materials.json) for supported preset names.
+`render.shadow_plane_mm` can set the height of a shadow catcher for lit renders.
 
 ## Executables
 

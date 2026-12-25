@@ -63,6 +63,7 @@ The build keeps your edits to existing part entries. It adds new STEP products, 
 | `blueprint` | Drafting ink, shaded surfaces, and origin marks |
 | `lit-day` | Soft window key and cool fill, with alpha |
 | `lit-lamp` | Warm spot and shadow fill, with alpha |
+| `line-art` | Light surface fills, silhouette ink, and crease lines |
 
 Use a `<picture>` element in GitHub to select a still by colour scheme. Set an informative alt on the fallback.
 
@@ -80,6 +81,7 @@ Use a `<picture>` element in GitHub to select a still by colour scheme. Set an i
 | `studio glb` | Draco-compressed GLB and provisional part records |
 | `studio kicad` | GLB and top, bottom, and isometric views for each board |
 | `studio render` | A still per camera and look |
+| `studio pose` | Fitted joint catalogue, motion frames, driver and anchor records, GIF, and MP4 |
 | `studio explode` | Frames with projected anchors, endpoint stills, README GIF, and MP4 |
 | `studio sketch` | Labelled SVG and PNG from the model and part records |
 | `studio bom` | Markdown bill of materials with source and origin |
@@ -87,13 +89,25 @@ Use a `<picture>` element in GitHub to select a still by colour scheme. Set an i
 
 Each command accepts `--config`. Run `uv run ruff check` and `uv run pytest` to check the clone. Tests that need Blender or KiCad skip when the corresponding tool is absent.
 
+## Move a linkage
+
+![Toy slider-crank cycling between two STEP exports](docs/toy-linkage.gif)
+
+Export the mechanism at both ends of travel with the same product names, then configure
+`[poses]` and `[mechanism]`. The studio fits rigid bodies from the two exports and uses
+two-point constraints to solve slider travel and link rotation from the driver.
+Review `registration.json` and the fitted joint catalogue before using the motion.
+Run `studio explode --from-pose raised` to disassemble the named raised pose. A full
+build also samples solid clearance along the travel. See [configuration](docs/config.md#mechanisms)
+for the toy-style slider-crank setup.
+
 ## Limits
 
 - STEP exports need named products for useful anchor IDs. Instance suffixes are stable for an unchanged source export. A CAD reorder can renumber duplicate instances.
 - The GLB preserves product-level colour. Face-specific finishes and manufacturing tolerances stay in the source CAD.
 - Sketches embed a raster rendering of visible model edges in SVG. Leaders and text remain SVG elements. A large assembly may need subsystem drawings for README-width legibility.
 - Origin guesses need review. A label can describe an occluded part, and its projected metadata records whether there is a visible surface for the leader.
-- The explode command applies ordered translations. Joint and pose input is reserved for later.
+- Pose fitting covers two exports, fixed-axis rotations, sliders, and planar two-point rocker–slider links. Symmetric parts can need explicit body assignments. Interference is sampled at configured driver values.
 - PCB render completeness depends on your KiCad model paths. Check vendor redistribution terms before publishing any output containing third-party geometry.
 
 ## Credits and licence

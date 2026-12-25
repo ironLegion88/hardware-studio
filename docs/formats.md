@@ -28,7 +28,7 @@
 
 Match `id` to a GLB node name. Allowed origins are `designed`, `bought`, `adapted`, and `placeholder`. The STEP export only appends entries. Remove or set `origin_guess` to false after review. Optional records include `source`, `material`, `vendor`, `supplier`, `model`, `changes`, `notes`, `mass_g`, `dims_mm`, and `cost`.
 
-Optional render fields are `anchor` (XYZ fractions of a part's world bounds), `anchor_visible_from` (earliest explode time when its visible surface can be used), `render_color` (sRGB hex), `render_material` (`roughness`, `specular`, `metallic`, `subsurface`), and `drawing_origin` (used when a drawing override enables it).
+Optional render fields are `anchor` (XYZ fractions of a part's world bounds), `anchor_visible_from` (earliest explode time when its visible surface can be used), `render_color` (sRGB hex), `render_material` (a named preset or a table of `roughness`, `specular`, `metallic`, and `subsurface`), and `drawing_origin` (used when a drawing override enables it).
 
 The GLB uses Y-up metres. The records and camera, motion, and dimension inputs use the Z-up STEP frame in millimetres.
 
@@ -46,7 +46,28 @@ The GLB uses Y-up metres. The records and camera, motion, and dimension inputs u
 
 Steps start in order by default, overlap, and finish at the specified offsets. Directions are normalized. Offsets add if several steps move the same part.
 
-`explode-anchors.json` contains `assembly`, `size` in pixels, and a `frames` array. Each frame has normalized time `t`, an `anchors` map keyed by part ID, and optional `dimensions`. Anchor `point` coordinates start at the upper-left of the frame. `exposed: true` means the ray reached that part before another surface. Occluded points remain available for staging. Dimension `origins` and `line` use the same pixel frame. The [poses schema](poses.schema.json) reserves a format for a future joint catalogue. This release reads only explode steps.
+`explode-anchors.json` contains `assembly`, `size` in pixels, and a `frames` array. Each frame has normalized time `t`, an `anchors` map keyed by part ID, and optional `dimensions`. Anchor `point` coordinates start at the upper-left of the frame. `exposed: true` means the ray reached that part before another surface. Occluded points remain available for staging. Dimension `origins` and `line` use the same pixel frame. Fitted sequences put the same records in `anchors.json` next to the frames and add a scalar `driver` value per frame.
+
+The [poses schema](poses.schema.json) keeps the revolute record (`axis`, `pivot_mm`,
+`range_deg`) and named endpoint maps. Prismatic joints use `axis` and `range_mm`.
+A `link` supplies two reference `points_mm`, a plane-normal `axis`, its `slider`
+and `rocker` joint IDs, and a closure `branch` (0 for the lower root, 1 for the
+higher root). The `driver` maps endpoint names to one scalar range. Rocker angles
+follow the driver and closed-loop sliders follow the distance constraint.
+
+Machine fields carry `fit: true`. The writer keeps a `fit_baseline` copy to refresh
+untouched fields on a new export while preserving field edits. Set `fit: false` to
+lock a whole joint. Unique product names are recommended. If an export reorders
+occurrences of the same name, inspect the suffix assignments and registration.
+
+`registration.json` reports symmetric B-rep landmark RMS in millimetres and volume
+difference per product. A fit can check changed seams against sampled exact CAD
+faces. `interference.json` includes the configured clearance, pairs touching at
+both endpoints, and per-sample separation, contact and intersection volume.
+Zero distance alone is insufficient to determine overlap; the report runs a solid
+intersection for non-mate contacts. Endpoint mate filtering applies to the entire
+sampled trajectory. Review excluded reference bodies and unresolved pair queries
+alongside the contacts.
 
 ## Media manifest
 
